@@ -1,0 +1,272 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Company {
+  id                  String          @id @default(cuid())
+  cnpj                String          @unique
+  razaoSocial         String
+  nomeFantasia        String?
+  email               String
+  telefone            String?
+  logradouro          String
+  numero              String
+  complemento         String?
+  bairro              String
+  cidade              String
+  uf                  String
+  cep                 String
+  situacaoCadastral   String?
+  dataAbertura        String?
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  contracts           Contract[]
+  representatives     Representative[]
+}
+
+model Representative {
+  id          String   @id @default(cuid())
+  companyId   String
+  nome        String
+  cpf         String
+  rg          String?
+  email       String
+  telefone    String?
+  cargo       String?
+  ordem       Int      @default(1)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  company     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@index([companyId])
+}
+
+model Contract {
+  id                          String   @id @default(cuid())
+  companyId                   String
+  templateType                String   // Deprecated - usar documents ao invés
+  quantidadePotencialVidas    Int
+  totalVidasPrometidas        Int
+  cashback                    String
+  cronogramaImplantacao       String?
+  representativesData         String   // JSON string com dados dos representantes
+  status                      String   @default("draft") // draft, sent, signed, completed, error
+  clicksignDocumentKey        String?  // Deprecated - usar documents ao invés
+  clicksignRequestKey         String?
+  signedDocumentUrl           String?  // Deprecated - usar documents ao invés
+  hubspotDealId               String?
+  localFilePath               String?  // Deprecated - usar documents ao invés
+  adminNotes                  String?  // Observações do administrador
+  createdBy                   String?  // User ID que criou
+  updatedBy                   String?  // User ID que atualizou
+  createdAt                   DateTime @default(now())
+  updatedAt                   DateTime @updatedAt
+  sentAt                      DateTime?
+  signedAt                    DateTime?
+
+  company                     Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  documents                   ContractDocument[]  // Múltiplos documentos gerados
+
+  @@index([companyId])
+  @@index([clicksignDocumentKey])
+  @@index([status])
+}
+
+model IntegrationLog {
+  id          String   @id @default(cuid())
+  service     String   // brasilapi, clicksign, hubspot
+  action      String
+  status      String   // success, error
+  requestData String?  // JSON
+  responseData String? // JSON
+  errorMessage String?
+  createdAt   DateTime @default(now())
+
+  @@index([service])
+  @@index([createdAt])
+}
+
+model User {
+  id          String    @id @default(cuid())
+  email       String    @unique
+  password    String?   // bcrypt hash - nullable para OAuth
+  name        String
+  image       String?   // Google profile image
+  roleId      String?   // Nullable para migração gradual
+  approved    Boolean   @default(false)
+  googleId    String?   @unique // Google OAuth ID
+  isActive    Boolean   @default(true)
+  lastLoginAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  role          Role? @relation(fields: [roleId], references: [id])
+  refreshTokens RefreshToken[]
+  cnpjQueries   CNPJQuery[]
+  createdPreApprovals PreApprovedEmail[] @relation("CreatedBy")
+
+  @@index([email])
+  @@index([roleId])
+  @@index([googleId])
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+}
+
+model ContractTemplate {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  templateType String  @unique
+
+  // Arquivo do template (DOCX)
+  filePath    String
+  fileName    String
+  mimeType    String
+  fileSize    Int
+
+  variables   String   // JSON array com variáveis disponíveis
+  isActive    Boolean  @default(true)
+  version     Int      @default(1)
+  createdBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  documents   ContractDocument[]  // Documentos gerados a partir deste template
+
+  @@index([templateType])
+  @@index([isActive])
+}
+
+model ContractDocument {
+  id                    String   @id @default(cuid())
+
+  contractId            String
+  contract              Contract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+
+  templateId            String
+  template              ContractTemplate @relation(fields: [templateId], references: [id])
+
+  // Arquivo gerado (preenchido com variáveis)
+  generatedFilePath     String
+  generatedFileName     String
+
+  // ClickSign
+  clicksignDocumentKey  String?
+  clicksignStatus       String?  @default("pending") // pending, sent, signed, error
+  clicksignUrl          String?
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@index([contractId])
+  @@index([templateId])
+}
+
+// ===== NOVOS MODELOS PARA SISTEMA DE CONSULTA CNPJ AVANÇADO =====
+
+model Role {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  level       Int      // 0=superadmin, 1=admin, 2=manager, 3=user
+  permissions String   // JSON: {cnpjQuery: {enabled: true, monthlyLimit: 100}, exportExcel: true, ...}
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users       User[]
+
+  @@index([name])
+  @@index([level])
+}
+
+model PreApprovedEmail {
+  id          String   @id @default(cuid())
+  email       String   @unique
+  roleId      String
+  createdById String
+  used        Boolean  @default(false)
+  usedAt      DateTime?
+  createdAt   DateTime @default(now())
+
+  createdBy   User     @relation("CreatedBy", fields: [createdById], references: [id])
+
+  @@index([email])
+  @@index([used])
+}
+
+model CNPJQuery {
+  id                  String   @id @default(cuid())
+  userId              String
+  cnpjs               String   // JSON array de CNPJs consultados
+  results             String   // JSON com resultados completos
+  exportedToExcel     Boolean  @default(false)
+  exportedToHubspot   Boolean  @default(false)
+  hubspotExportData   String?  // JSON com detalhes da exportação HubSpot
+  processingStatus    String   @default("completed") // pending, processing, completed, failed
+  errorMessage        String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([processingStatus])
+  @@index([createdAt])
+}
+
+model CNPJDataCache {
+  id                String   @id @default(cuid())
+  cnpj              String   @unique
+  rawData           String   // JSON com dados da ReceitaWS
+  enrichedData      String?  // JSON com dados enriquecidos (LinkedIn, telefones, etc)
+  lastUpdated       DateTime @default(now())
+  expiresAt         DateTime // Cache de 24h
+  createdAt         DateTime @default(now())
+
+  @@index([cnpj])
+  @@index([expiresAt])
+}
+
+model HubSpotConfig {
+  id              String   @id @default(cuid())
+  userId          String?  // null = configuração global
+  apiKey          String   // Encrypted
+  isActive        Boolean  @default(true)
+  lastSyncAt      DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model SystemSettings {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String   // JSON value
+  description String?
+  updatedAt   DateTime @updatedAt
+
+  @@index([key])
+}
